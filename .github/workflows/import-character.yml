@@ -30,9 +30,9 @@ jobs:
           set -euo pipefail
           python -m pip install --disable-pip-version-check gdown
           mkdir -p assets/source
-          gdown --id "$DRIVE_FILE_ID" --output assets/source/character_source.fbx
+          gdown "https://drive.google.com/uc?id=${DRIVE_FILE_ID}" --output assets/source/character_source.fbx --retries 3
           test -s assets/source/character_source.fbx
-          if head -c 256 assets/source/character_source.fbx | grep -qiE '<!doctype html|<html'; then
+          if head -c 512 assets/source/character_source.fbx | grep -qiE '<!doctype html|<html'; then
             echo "::error::Google Drive returned an HTML page, not the model file. Check that link sharing is set to Anyone with the link."
             exit 1
           fi
