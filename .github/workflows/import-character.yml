@@ -1,4 +1,4 @@
-name: Import Myanmar Character from Google Drive
+name: Import, Optimize and Rig NyaMist Character
 
 on:
   workflow_dispatch:
@@ -10,49 +10,70 @@ permissions:
   contents: write
 
 concurrency:
-  group: import-myanmar-character
+  group: nyamist-character-pipeline
   cancel-in-progress: false
 
 jobs:
-  download-and-store:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+  optimize-and-rig:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Download character file from Google Drive
+      - name: Download NyaMist_Player.glb from Google Drive
         env:
-          DRIVE_FILE_ID: "1szVPkdpL7NXSa6NYLZ4E7sy20FO4Xshc"
+          GLB_FILE_ID: "1eWCMsIy5BAX8V3l64O6p6kc2UtVjQjsc"
         run: |
           set -euo pipefail
-          python -m pip install --disable-pip-version-check gdown
+          python3 -m pip install --disable-pip-version-check gdown
           mkdir -p assets/source
-          gdown "https://drive.google.com/uc?id=${DRIVE_FILE_ID}" --output assets/source/character_source.fbx --retries 3
-          test -s assets/source/character_source.fbx
-          if head -c 512 assets/source/character_source.fbx | grep -qiE '<!doctype html|<html'; then
-            echo "::error::Google Drive returned an HTML page, not the model file. Check that link sharing is set to Anyone with the link."
+          gdown "https://drive.google.com/uc?id=${GLB_FILE_ID}" --output assets/source/nyamist_player_source.glb --retries 3
+          test -s assets/source/nyamist_player_source.glb
+          if head -c 512 assets/source/nyamist_player_source.glb | grep -qiE '<!doctype html|<html'; then
+            echo "::error::Google Drive returned HTML instead of a GLB file. Verify Anyone with the link access."
             exit 1
           fi
-          SIZE=$(stat -c%s assets/source/character_source.fbx)
-          echo "Downloaded file size: $SIZE bytes"
-          if [ "$SIZE" -gt 95000000 ]; then
-            echo "::error::The file is larger than the safe GitHub repository upload limit (95 MB). Use Git LFS or an Actions artifact instead."
+          if [ "$(stat -c%s assets/source/nyamist_player_source.glb)" -gt 95000000 ]; then
+            echo "::error::Input GLB exceeds the safe GitHub repository file-size limit."
             exit 1
           fi
-          file assets/source/character_source.fbx || true
+          file assets/source/nyamist_player_source.glb || true
 
-      - name: Commit downloaded source into repository
+      - name: Install Blender
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y blender
+
+      - name: Optimize geometry and transfer Mixamo skeleton
+        run: |
+          set -euo pipefail
+          blender --background --factory-startup --python tools/optimize_and_rig.py
+
+      - name: Validate output files
+        run: |
+          set -euo pipefail
+          test -s output/NyaMist_Player_Optimized.glb
+          test -s output/NyaMist_Player_Mixamo.fbx
+          test -s output/processing_report.json
+          cat output/processing_report.json
+          for f in output/NyaMist_Player_Optimized.glb output/NyaMist_Player_Mixamo.fbx; do
+            SIZE=$(stat -c%s "$f")
+            echo "$f: $SIZE bytes"
+            if [ "$SIZE" -gt 95000000 ]; then
+              echo "::error::$f exceeds the safe GitHub repository file-size limit."
+              exit 1
+            fi
+          done
+
+      - name: Commit source and optimized outputs
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add assets/source/character_source.fbx
-          if git diff --cached --quiet; then
-            echo "No source-file changes to commit."
-            exit 0
-          fi
-          git commit -m "Import original 3D character from Google Drive"
+          git add assets/source/nyamist_player_source.glb output/
+          git diff --cached --quiet && { echo "No generated changes to commit."; exit 0; }
+          git commit -m "Optimize NyaMist character and transfer Mixamo rig"
           git push
