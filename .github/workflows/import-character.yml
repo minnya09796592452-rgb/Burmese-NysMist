@@ -40,18 +40,58 @@ jobs:
           echo "Downloaded input size: $(stat -c%s assets/source/nyamist_player_source.glb) bytes"
           file assets/source/nyamist_player_source.glb || true
 
-      - name: Install Blender and locate its OCIO color configuration
+      - name: Install Blender and patch missing Non-Color fallback
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y blender
-          OCIO_CONFIG="$(find /usr/share/blender -type f -path '*/colormanagement/config.ocio' -print -quit)"
-          if [ -z "$OCIO_CONFIG" ]; then
-            echo "::error::Blender OpenColorIO config.ocio was not found."
-            exit 1
-          fi
-          echo "Using OCIO config: $OCIO_CONFIG"
-          echo "OCIO=$OCIO_CONFIG" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          from pathlib import Path
+
+          roots = [Path("/usr/share/blender"), Path("/usr/lib/blender")]
+          candidates = []
+          for root in roots:
+              if root.exists():
+                  candidates.extend(root.rglob("bpy_extras/node_shader_utils.py"))
+          if not candidates:
+              raise SystemExit("Blender node_shader_utils.py was not found; cannot apply compatibility fix.")
+
+          path = candidates[0]
+          source = path.read_text(encoding="utf-8")
+          target = "image.colorspace_settings.name = self.colorspace_name"
+          if target not in source:
+              raise SystemExit(f"Expected color-space assignment not found in {path}; refusing an unsafe patch.")
+
+          indent = " " * 8
+          replacement = (
+              indent + "try:\n"
+              + indent + "    image.colorspace_settings.name = self.colorspace_name\n"
+              + indent + "except TypeError:\n"
+              + indent + "    # Ubuntu's fallback OCIO config may only expose Linear and sRGB.\n"
+              + indent + "    # Linear keeps data textures free from an sRGB display transform.\n"
+              + indent + "    image.colorspace_settings.name = 'Linear'"
+          )
+          # Preserve the original indentation rather than assuming a fixed function depth.
+          lines = source.splitlines()
+          for index, line in enumerate(lines):
+              if target in line:
+                  base = line[:len(line) - len(line.lstrip())]
+                  replacement = (
+                      base + "try:\n"
+                      + base + "    " + target + "\n"
+                      + base + "except TypeError:\n"
+                      + base + "    # Fallback OCIO config exposes Linear and sRGB only.\n"
+                      + base + "    # Linear is the correct untransformed fallback for data textures.\n"
+                      + base + "    image.colorspace_settings.name = 'Linear'"
+                  )
+                  lines[index] = replacement
+                  break
+          else:
+              raise SystemExit("Could not locate color-space assignment for patch.")
+          path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          print(f"Applied Non-Color compatibility fallback in {path}")
+          PY
+          blender --background --factory-startup --python-expr "import bpy; print('Blender version:', bpy.app.version_string)"
 
       - name: Optimize geometry and transfer Mixamo skeleton
         run: |
