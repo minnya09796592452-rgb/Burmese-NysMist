@@ -87,38 +87,79 @@ for obj in meshes:
         "invalid_weight_vertices": bad_weights
     })
 
-# Measure a reversible small pose test on one arm/leg bone. No file is modified.
-pose_test = {"tested": False, "bone": None, "max_vertex_displacement": None, "status": "not_run"}
-candidate = next((b for b in rig.pose.bones if any(k in b.name.lower() for k in ("leftarm", "left_arm", "leftforearm", "left_forearm", "leftupleg", "left_up_leg"))), None)
-if candidate and meshes:
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    before = {}
-    for obj in meshes:
-        ev = obj.evaluated_get(depsgraph)
-        me = ev.to_mesh()
-        before[obj.name] = [obj.matrix_world @ v.co for v in me.vertices]
-        ev.to_mesh_clear()
-    candidate.rotation_mode = "XYZ"
-    candidate.rotation_euler.x += math.radians(10)
+# Reversible evaluated-deformation tests. Capture evaluated world-space vertices
+# after an explicit dependency-graph update, then restore each pose exactly.
+pose_tests = []
+for obj in meshes:
+    for mod in obj.modifiers:
+        if mod.type == "ARMATURE" and mod.object == rig:
+            mod.show_viewport = True
+            mod.show_render = True
+            mod.use_vertex_groups = True
+            mod.use_bone_envelopes = False
+
+def evaluated_world_vertices(obj):
     bpy.context.view_layer.update()
     depsgraph = bpy.context.evaluated_depsgraph_get()
-    max_delta = 0.0
-    for obj in meshes:
-        ev = obj.evaluated_get(depsgraph)
-        me = ev.to_mesh()
-        old = before[obj.name]
-        for i, v in enumerate(me.vertices):
-            if i < len(old):
-                max_delta = max(max_delta, ((obj.matrix_world @ v.co) - old[i]).length)
+    depsgraph.update()
+    ev = obj.evaluated_get(depsgraph)
+    me = ev.to_mesh()
+    try:
+        return [ev.matrix_world @ v.co.copy() for v in me.vertices]
+    finally:
         ev.to_mesh_clear()
-    candidate.rotation_euler.x -= math.radians(10)
+
+candidate_names = [
+    "mixamorig:LeftArm", "mixamorig:LeftForeArm",
+    "mixamorig:RightArm", "mixamorig:RightForeArm",
+    "mixamorig:LeftUpLeg", "mixamorig:LeftLeg",
+    "mixamorig:RightUpLeg", "mixamorig:RightLeg",
+    "mixamorig:Head"
+]
+candidates = [rig.pose.bones.get(n) for n in candidate_names]
+candidates = [b for b in candidates if b is not None]
+for bone in candidates:
+    original_mode = bone.rotation_mode
+    original_basis = bone.matrix_basis.copy()
+    bone.rotation_mode = "XYZ"
+    for axis, axis_name in enumerate(("X", "Y", "Z")):
+        bone.matrix_basis = original_basis.copy()
+        bone.rotation_euler[axis] += math.radians(12.0)
+        bpy.context.view_layer.update()
+        max_delta = 0.0
+        changed_vertices = 0
+        for obj in meshes:
+            before = evaluated_world_vertices(obj)
+            # Restore the baseline, evaluate it, then apply the test rotation.
+            bone.matrix_basis = original_basis.copy()
+            baseline = evaluated_world_vertices(obj)
+            bone.rotation_euler[axis] += math.radians(12.0)
+            moved = evaluated_world_vertices(obj)
+            for p0, p1 in zip(baseline, moved):
+                d = (p1 - p0).length
+                if d > 1e-6:
+                    changed_vertices += 1
+                    max_delta = max(max_delta, d)
+        pose_tests.append({
+            "bone": bone.name,
+            "axis": axis_name,
+            "angle_degrees": 12,
+            "max_vertex_displacement": max_delta,
+            "changed_vertices": changed_vertices,
+            "status": "deforms" if changed_vertices > 0 else "no_detectable_deformation"
+        })
+        bone.matrix_basis = original_basis.copy()
+        bpy.context.view_layer.update()
+    bone.rotation_mode = original_mode
+    bone.matrix_basis = original_basis.copy()
     bpy.context.view_layer.update()
-    pose_test = {
-        "tested": True,
-        "bone": candidate.name,
-        "max_vertex_displacement": max_delta,
-        "status": "deforms" if max_delta > 1e-6 else "no_detectable_deformation"
-    }
+
+pose_summary = {
+    "tests_run": len(pose_tests),
+    "deforming_tests": sum(1 for t in pose_tests if t["status"] == "deforms"),
+    "no_deformation_tests": sum(1 for t in pose_tests if t["status"] != "deforms"),
+    "tests": pose_tests
+}
 
 report = {
     "input": os.path.basename(INPUT),
@@ -126,8 +167,8 @@ report = {
     "bone_count": len(rig.data.bones),
     "mesh_count": len(meshes),
     "meshes": mesh_reports,
-    "pose_test": pose_test,
-    "note": "This report checks topology connectivity, skin weights, armature modifiers and a reversible sample pose. It does not prove anatomical joint alignment; inspect the rendered character and test multiple animation poses."
+    "pose_summary": pose_summary,
+    "note": "Pose tests explicitly update the dependency graph and compare evaluated world-space mesh vertices against a restored baseline. A passing deformation test confirms that the evaluated skin changes, not that anatomical alignment is correct."
 }
 with open(OUT, "w", encoding="utf-8") as f:
     json.dump(report, f, indent=2)
