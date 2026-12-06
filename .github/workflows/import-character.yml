@@ -40,15 +40,25 @@ jobs:
           echo "Downloaded input size: $(stat -c%s assets/source/nyamist_player_source.glb) bytes"
           file assets/source/nyamist_player_source.glb || true
 
-      - name: Install Blender
+      - name: Install Blender and locate its OCIO color configuration
         run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y blender
+          OCIO_CONFIG="$(find /usr/share/blender -type f -path '*/colormanagement/config.ocio' -print -quit)"
+          if [ -z "$OCIO_CONFIG" ]; then
+            echo "::error::Blender OpenColorIO config.ocio was not found."
+            exit 1
+          fi
+          echo "Using OCIO config: $OCIO_CONFIG"
+          echo "OCIO=$OCIO_CONFIG" >> "$GITHUB_ENV"
 
       - name: Optimize geometry and transfer Mixamo skeleton
         run: |
           set -euo pipefail
-          blender --background --factory-startup --python tools/optimize_and_rig.py
+          blender --background --factory-startup --python tools/optimize_and_rig.py 2>&1 | tee blender-processing.log
+          test -s output/processing_report.json
+          grep -q '"automatic_weights": "success"' output/processing_report.json
 
       - name: Validate output files
         run: |
