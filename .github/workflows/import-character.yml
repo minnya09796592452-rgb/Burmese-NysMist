@@ -89,6 +89,8 @@ jobs:
           blender --background --factory-startup --python tools/optimize_and_rig.py 2>&1 | tee blender-processing.log
           test -s output/processing_report.json
           grep -q '"automatic_weights": "success"' output/processing_report.json
+          blender --background --factory-startup --python tools/diagnose_rig.py 2>&1 | tee rig-diagnostics.log
+          test -s output/rig_diagnostics.json
 
       - name: Validate output files
         run: |
@@ -96,7 +98,9 @@ jobs:
           test -s output/NyaMist_Player_Optimized.glb
           test -s output/NyaMist_Player_Mixamo.fbx
           test -s output/processing_report.json
+          test -s output/rig_diagnostics.json
           cat output/processing_report.json
+          cat output/rig_diagnostics.json
           ls -lh output/
 
       - name: Upload optimized files as downloadable workflow artifacts
@@ -107,6 +111,7 @@ jobs:
             output/NyaMist_Player_Optimized.glb
             output/NyaMist_Player_Mixamo.fbx
             output/processing_report.json
+            output/rig_diagnostics.json
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
