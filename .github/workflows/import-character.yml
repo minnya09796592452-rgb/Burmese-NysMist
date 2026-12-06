@@ -93,52 +93,21 @@ jobs:
           blender --background --factory-startup --python tools/diagnose_rig.py 2>&1 | tee rig-diagnostics.log
           test -s output/rig_diagnostics.json
 
-      - name: Validate output files
+      - name: Validate GLB output
         run: |
           set -euo pipefail
           test -s output/NyaMist_Player_Optimized.glb
-          test -s output/NyaMist_Player_Mixamo.fbx
           test -s output/processing_report.json
           test -s output/rig_diagnostics.json
+          echo "GLB size: $(du -h output/NyaMist_Player_Optimized.glb | cut -f1)"
           cat output/processing_report.json
           cat output/rig_diagnostics.json
-          ls -lh output/
 
-      - name: Upload optimized files as downloadable workflow artifacts
+      - name: Upload GLB only (fast, no recompression)
         uses: actions/upload-artifact@v4
         with:
-          name: NyaMist-optimized-character
-          path: |
-            output/NyaMist_Player_Optimized.glb
-            output/NyaMist_Player_Mixamo.fbx
-            output/processing_report.json
-            output/rig_diagnostics.json
+          name: NyaMist-GLB
+          path: output/NyaMist_Player_Optimized.glb
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
-
-      - name: Commit outputs to repository when each file is below GitHub's 100 MB limit
-        run: |
-          set -euo pipefail
-          MAX_BYTES=95000000
-          TOO_LARGE=0
-          for f in output/NyaMist_Player_Optimized.glb output/NyaMist_Player_Mixamo.fbx output/processing_report.json; do
-            SIZE=$(stat -c%s "$f")
-            echo "$f: $SIZE bytes"
-            if [ "$SIZE" -gt "$MAX_BYTES" ]; then
-              TOO_LARGE=1
-            fi
-          done
-          if [ "$TOO_LARGE" -eq 1 ]; then
-            echo "::warning::At least one output is too large for a normal Git commit. Outputs are available in the workflow artifact instead."
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add output/
-          if git diff --cached --quiet; then
-            echo "No generated changes to commit."
-            exit 0
-          fi
-          git commit -m "Optimize NyaMist character and transfer Mixamo rig"
-          git push
