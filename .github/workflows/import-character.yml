@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - ".github/workflows/import-character.yml"
+      - "tools/optimize_and_rig.py"
 
 permissions:
   contents: write
@@ -16,7 +17,7 @@ concurrency:
 jobs:
   optimize-and-rig:
     runs-on: ubuntu-22.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -36,10 +37,7 @@ jobs:
             echo "::error::Google Drive returned HTML instead of a GLB file. Verify Anyone with the link access."
             exit 1
           fi
-          if [ "$(stat -c%s assets/source/nyamist_player_source.glb)" -gt 95000000 ]; then
-            echo "::error::Input GLB exceeds the safe GitHub repository file-size limit."
-            exit 1
-          fi
+          echo "Downloaded input size: $(stat -c%s assets/source/nyamist_player_source.glb) bytes"
           file assets/source/nyamist_player_source.glb || true
 
       - name: Install Blender
@@ -59,21 +57,42 @@ jobs:
           test -s output/NyaMist_Player_Mixamo.fbx
           test -s output/processing_report.json
           cat output/processing_report.json
-          for f in output/NyaMist_Player_Optimized.glb output/NyaMist_Player_Mixamo.fbx; do
-            SIZE=$(stat -c%s "$f")
-            echo "$f: $SIZE bytes"
-            if [ "$SIZE" -gt 95000000 ]; then
-              echo "::error::$f exceeds the safe GitHub repository file-size limit."
-              exit 1
-            fi
-          done
+          ls -lh output/
 
-      - name: Commit source and optimized outputs
+      - name: Upload optimized files as downloadable workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: NyaMist-optimized-character
+          path: |
+            output/NyaMist_Player_Optimized.glb
+            output/NyaMist_Player_Mixamo.fbx
+            output/processing_report.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Commit outputs to repository when each file is below GitHub's 100 MB limit
         run: |
           set -euo pipefail
+          MAX_BYTES=95000000
+          TOO_LARGE=0
+          for f in output/NyaMist_Player_Optimized.glb output/NyaMist_Player_Mixamo.fbx output/processing_report.json; do
+            SIZE=$(stat -c%s "$f")
+            echo "$f: $SIZE bytes"
+            if [ "$SIZE" -gt "$MAX_BYTES" ]; then
+              TOO_LARGE=1
+            fi
+          done
+          if [ "$TOO_LARGE" -eq 1 ]; then
+            echo "::warning::At least one output is too large for a normal Git commit. Outputs are available in the workflow artifact instead."
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add assets/source/nyamist_player_source.glb output/
-          git diff --cached --quiet && { echo "No generated changes to commit."; exit 0; }
+          git add output/
+          if git diff --cached --quiet; then
+            echo "No generated changes to commit."
+            exit 0
+          fi
           git commit -m "Optimize NyaMist character and transfer Mixamo rig"
           git push
