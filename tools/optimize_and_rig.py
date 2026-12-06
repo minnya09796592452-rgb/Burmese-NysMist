@@ -148,3 +148,5 @@ report = {
 with open(os.path.join(OUT, "processing_report.json"), "w", encoding="utf-8") as f:
     json.dump(report, f, indent=2)
 print(json.dumps(report, indent=2))
+
+# Re-run pipeline after configuring Blender OpenColorIO environment in workflow.
