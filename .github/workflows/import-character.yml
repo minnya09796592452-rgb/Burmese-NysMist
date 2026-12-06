@@ -1,0 +1,58 @@
+name: Import Myanmar Character from Google Drive
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/import-character.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: import-myanmar-character
+  cancel-in-progress: false
+
+jobs:
+  download-and-store:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download character file from Google Drive
+        env:
+          DRIVE_FILE_ID: "1szVPkdpL7NXSa6NYLZ4E7sy20FO4Xshc"
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check gdown
+          mkdir -p assets/source
+          gdown --id "$DRIVE_FILE_ID" --output assets/source/character_source.fbx
+          test -s assets/source/character_source.fbx
+          if head -c 256 assets/source/character_source.fbx | grep -qiE '<!doctype html|<html'; then
+            echo "::error::Google Drive returned an HTML page, not the model file. Check that link sharing is set to Anyone with the link."
+            exit 1
+          fi
+          SIZE=$(stat -c%s assets/source/character_source.fbx)
+          echo "Downloaded file size: $SIZE bytes"
+          if [ "$SIZE" -gt 95000000 ]; then
+            echo "::error::The file is larger than the safe GitHub repository upload limit (95 MB). Use Git LFS or an Actions artifact instead."
+            exit 1
+          fi
+          file assets/source/character_source.fbx || true
+
+      - name: Commit downloaded source into repository
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets/source/character_source.fbx
+          if git diff --cached --quiet; then
+            echo "No source-file changes to commit."
+            exit 0
+          fi
+          git commit -m "Import original 3D character from Google Drive"
+          git push
