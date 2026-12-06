@@ -120,18 +120,7 @@ bpy.context.view_layer.objects.active = rig
 glb_out = os.path.join(OUT, "NyaMist_Player_Optimized.glb")
 bpy.ops.export_scene.gltf(filepath=glb_out, export_format="GLB", use_selection=True, export_apply=True)
 
-# Export FBX for Mixamo upload. Keep the donor skeleton and target mesh only.
-fbx_out = os.path.join(OUT, "NyaMist_Player_Mixamo.fbx")
-bpy.ops.export_scene.fbx(
-    filepath=fbx_out,
-    use_selection=True,
-    object_types={"ARMATURE", "MESH"},
-    add_leaf_bones=False,
-    bake_anim=False,
-    apply_scale_options="FBX_SCALE_ALL",
-    path_mode="COPY",
-    embed_textures=True
-)
+# GLB is the only deliverable. The source FBX is used only as the Mixamo skeleton donor.
 
 report = {
     "source_glb": os.path.basename(TARGET_GLB),
