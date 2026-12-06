@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/import-character.yml"
       - "tools/optimize_and_rig.py"
+      - "tools/diagnose_rig.py"
 
 permissions:
   contents: write
