@@ -259,10 +259,13 @@ func _load_model(path: String) -> void:
 	if instance == null or not instance is Node3D:
 		_set_status("Could not create a 3D scene from this file.")
 		return
+	selected_object = null
 	for child in model_root.get_children():
+		model_root.remove_child(child)
 		child.queue_free()
 	loaded_model = instance as Node3D
 	model_root.add_child(loaded_model)
+	selected_object = loaded_model
 	current_file = path
 	_refresh_object_list()
 	_frame_selected()
@@ -391,6 +394,8 @@ func _calculate_bounds(node: Node3D) -> AABB:
 	var bounds := AABB()
 	var found := false
 	var meshes := node.find_children("*", "MeshInstance3D", true, false)
+	if node is MeshInstance3D:
+		meshes.push_front(node)
 	for item in meshes:
 		var mesh_node := item as MeshInstance3D
 		var local_bounds := mesh_node.get_aabb()
