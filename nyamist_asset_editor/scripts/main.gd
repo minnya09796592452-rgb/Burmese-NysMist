@@ -218,12 +218,14 @@ func _add_button(parent: Node, caption: String, callback: Callable, button_size:
 	parent.add_child(button)
 
 func _open_model_dialog() -> void:
+	export_dialog_open = false
 	file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	file_dialog.filters = PackedStringArray(["*.glb, *.gltf ; 3D models"])
 	file_dialog.title = "Import 3D Model"
 	file_dialog.popup_centered_ratio(0.9)
 
 func _open_texture_dialog() -> void:
+	export_dialog_open = false
 	if selected_object == null:
 		_set_status("Select an object before applying a texture.")
 		return
@@ -233,6 +235,10 @@ func _open_texture_dialog() -> void:
 	file_dialog.popup_centered_ratio(0.9)
 
 func _on_file_selected(path: String) -> void:
+	if export_dialog_open:
+		export_dialog_open = false
+		_export_to_path(path)
+		return
 	var extension := path.get_extension().to_lower()
 	if extension in ["glb", "gltf"]:
 		_load_model(path)
@@ -404,7 +410,7 @@ func _apply_texture(path: String) -> void:
 		_set_status("Could not load image: " + path.get_file())
 		return
 	var texture := ImageTexture.create_from_image(image)
-	var meshes := selected_object.find_children("*", "MeshInstance3D", true, true)
+	var meshes := selected_object.find_children("*", "MeshInstance3D", true, false)
 	if selected_object is MeshInstance3D:
 		meshes.push_front(selected_object)
 	var applied := 0
