@@ -20,8 +20,8 @@ var camera_yaw := 0.0
 var camera_pitch := -0.15
 
 func _ready() -> void:
-	DirAccess.make_dir_recursive_absolute(IMPORT_DIR)
-	DirAccess.make_dir_recursive_absolute(EXPORT_DIR)
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(IMPORT_DIR))
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(EXPORT_DIR))
 	_build_interface()
 	_update_camera()
 	_set_status("Ready — open a GLB or glTF model.")
