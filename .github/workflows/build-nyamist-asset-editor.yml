@@ -1,0 +1,146 @@
+name: Build NYAMIST Asset Editor APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      extract_unity_assets:
+        description: "Also extract Unity files found in unity_input/"
+        required: true
+        type: boolean
+        default: true
+  push:
+    branches:
+      - feature/nyamist-asset-editor-mvp
+    paths:
+      - "nyamist_asset_editor/**"
+      - ".github/workflows/build-nyamist-asset-editor.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    name: Build Godot 4.7.2 Android APK
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Java and Android SDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android build packages
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+
+      - name: Download Godot 4.7.2 Linux editor
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/godot" "$HOME/.local/share/godot/export_templates/4.7.2.stable"
+          curl -fL --retry 3 "https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip" -o "$RUNNER_TEMP/godot/godot.zip"
+          echo "cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4  $RUNNER_TEMP/godot/godot.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/godot/godot.zip" -d "$RUNNER_TEMP/godot"
+          GODOT_BIN="$(find "$RUNNER_TEMP/godot" -maxdepth 2 -type f -name 'Godot_v4.7.2-stable_linux.x86_64' -print -quit)"
+          test -n "$GODOT_BIN"
+          chmod +x "$GODOT_BIN"
+          echo "GODOT_BIN=$GODOT_BIN" >> "$GITHUB_ENV"
+
+      - name: Download matching Godot Android export templates
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 "https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_export_templates.tpz" -o "$RUNNER_TEMP/godot/templates.tpz"
+          echo "f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011  $RUNNER_TEMP/godot/templates.tpz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/godot/template_unpack"
+          unzip -q "$RUNNER_TEMP/godot/templates.tpz" -d "$RUNNER_TEMP/godot/template_unpack"
+          if [ -d "$RUNNER_TEMP/godot/template_unpack/templates" ]; then
+            cp -a "$RUNNER_TEMP/godot/template_unpack/templates/." "$HOME/.local/share/godot/export_templates/4.7.2.stable/"
+          else
+            find "$RUNNER_TEMP/godot/template_unpack" -maxdepth 2 -type f -print
+            echo "Godot export template archive layout was not recognized."
+            exit 1
+          fi
+          printf '4.7.2.stable\n' > "$HOME/.local/share/godot/export_templates/4.7.2.stable/version.txt"
+
+      - name: Validate and import Godot project
+        working-directory: nyamist_asset_editor
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --editor --path . --quit
+
+      - name: Export Android ARM64 APK
+        working-directory: nyamist_asset_editor
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          "$GODOT_BIN" --headless --path . --export-debug "Android" build/NYAMIST_Asset_Editor.apk
+          test -s build/NYAMIST_Asset_Editor.apk
+          file build/NYAMIST_Asset_Editor.apk
+          sha256sum build/NYAMIST_Asset_Editor.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NYAMIST-Asset-Editor-Android-ARM64
+          path: nyamist_asset_editor/build/NYAMIST_Asset_Editor.apk
+          if-no-files-found: error
+          retention-days: 30
+
+  extract-unity-assets:
+    name: Extract Unity assets with UnityPy
+    if: github.event_name == 'workflow_dispatch' && inputs.extract_unity_assets
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install UnityPy
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "UnityPy[full]"
+
+      - name: Extract supported Unity asset types
+        run: |
+          set -euo pipefail
+          if [ ! -d unity_input ]; then
+            echo "No unity_input/ folder found. Skipping extraction; APK build remains independent."
+            exit 0
+          fi
+          python nyamist_asset_editor/tools/extract_unity_assets.py --input unity_input --output extracted_assets
+
+      - name: Convert extracted OBJ meshes to GLB
+        if: success()
+        run: |
+          set -euo pipefail
+          if [ ! -d extracted_assets/models_obj ]; then
+            echo "No OBJ meshes were extracted."
+            exit 0
+          fi
+          sudo apt-get update
+          sudo apt-get install -y blender
+          mkdir -p extracted_assets/models_glb
+          while IFS= read -r -d '' obj; do
+            name="$(basename "$obj" .obj)"
+            blender --background --factory-startup --python nyamist_asset_editor/tools/obj_to_glb.py -- "$obj" "extracted_assets/models_glb/$name.glb"
+          done < <(find extracted_assets/models_obj -type f -name '*.obj' -print0)
+
+      - name: Upload extracted assets
+        if: always() && hashFiles('extracted_assets/**') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: NYAMIST-Unity-Extracted-Assets
+          path: extracted_assets/
+          if-no-files-found: warn
+          retention-days: 30
